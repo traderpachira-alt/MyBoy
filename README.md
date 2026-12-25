@@ -3,6 +3,18 @@
 Kanal satış müdürü için günlük asistan: **günlük / haftalık / aylık rutinler**, **müşteri ziyaretleri**, **satış partneri takibi** ve **hatırlatmalar**.
 GitHub Pages üzerinde çalışan, iPhone ana ekranına eklenebilen bir web uygulamasıdır (PWA). Kişisel verilerin repoda değil, **senin gizli GitHub Gist'inde** tutulur ve cihazlar arasında senkronize edilir.
 
+## Nasıl kullanılır (asistan akışı)
+
+1. **Yaz, o anlasın.** Bugün ekranındaki “Ne yapalım?” kutusuna aklına geleni yaz. Metinde *ziyaret* geçiyorsa **ziyaret**, geçmiyorsa **görev** olarak algılanır; önizlemede türü tek dokunuşla değiştirebilirsin.
+   - `yarın 10:00 Ege Lojistik ziyareti Manisa` → ziyaret, şehir Manisa, bölge Ege
+   - `Delta ile ABC Market ziyareti 15.01 İzmir` → ABC Market ziyareti, partner Delta bağlanır
+   - `Delta Bilişim'e teklif gönder cuma` → görev, partner Delta bağlanır
+   - **Kaydet** hemen ekler, **Detay ekle** dolu formu açar.
+2. **Günün akışı.** Üstte *Sıradaki* kartı; altında ziyaretler ve saatli görevler tek **Ajanda**'da, saatsiz işler **Yapılacaklar**'da.
+3. **Ziyaret → rapor.** Ziyaret saati geçince “Rapor gir” çıkar: sonuç (olumlu/nötr/olumsuz), notlar, fırsat, **sonraki adım** (otomatik görev) ve **sonraki ziyaret** (otomatik plan). Partnerin son temas tarihi güncellenir.
+4. **Görevleri yönet.** Gecikenleri “Bugüne al”, görev içinden *Yarın / 3 gün / Pazartesi / 1 hafta* ertele; akşam 17:00'den sonra kalan işleri tek dokunuşla yarına taşı.
+5. **Rutinler** (günlük/haftalık/aylık) kendiliğinden her gün listene düşer.
+
 ## Özellikler
 
 - **Bugün ekranı:** Gecikmiş işler, bugünün ziyaretleri, görevler, partner aksiyonları, temas zamanı gelen partnerler, yarının özeti.

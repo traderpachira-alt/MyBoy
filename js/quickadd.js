@@ -2,6 +2,7 @@
 // Örnekler: "yarın 10:00 ABC bayi toplantısı #partner", "her pazartesi 09:00 pipeline review",
 //           "cuma rapor gönder !", "15.01 İzmir bölge ziyareti", "her ay son iş günü kapanış raporu"
 import { todayKey, addDays, parseKey, dkey, pad } from './util.js';
+import { fold, cityFromWord, CITY_REGION } from './geo.js';
 
 const DAYS = { pazar: 0, pazartesi: 1, salı: 2, sali: 2, çarşamba: 3, carsamba: 3, perşembe: 4, persembe: 4, cuma: 5, cumartesi: 6 };
 const CAT_TAGS = {
@@ -85,5 +86,89 @@ export function parseQuick(input) {
     else if (/toplantı|ekip|1:1|birebir|bütçe|onay/.test(low)) r.category = 'yonetim';
   }
   r.title = s;
+  return r;
+}
+
+// ---- Asistan girişi: metnin görev mi ziyaret mi olduğunu anlar ----
+// Örnekler: "yarın 10:00 Ege Lojistik ziyareti Manisa", "Delta ile ABC Market ziyareti 15.01 İzmir",
+//           "Delta Bilişim'e teklif gönder cuma"
+
+const VISIT_RE = /(^|\s)(müşteri\s+)?ziyaret(i|e|ine|ini|inde)?(\s|$)/i;
+
+// Metinde geçen partneri bul: önce tam ad, sonra adın ilk anlamlı kelimesi (en az 4 harf)
+export function findPartner(text, partners) {
+  const t = ' ' + fold(text).replace(/['’]/g, ' ') + ' ';
+  let best = null;
+  for (const p of partners) {
+    const full = fold(p.name);
+    if (full && t.includes(' ' + full)) {
+      if (!best || full.length > best.len) best = { p, len: full.length, match: full };
+    }
+  }
+  if (best) return best;
+  for (const p of partners) {
+    const first = fold(p.name).split(/\s+/)[0];
+    if (first && first.length >= 4 && new RegExp(`\\s${first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|[a-z]{0,4}\\s)`).test(t)) {
+      return { p, len: first.length, match: first };
+    }
+  }
+  return null;
+}
+
+// Partner adını (veya baş kısmını) orijinal metinden kelime kelime çıkar
+function removePartner(text, partnerName) {
+  const pw = fold(partnerName).split(/\s+/);
+  const words = text.split(/\s+/);
+  const w = (x) => fold(x.split(/['’]/)[0]);
+  for (let i = 0; i < words.length; i++) {
+    if (!w(words[i]).startsWith(pw[0])) continue;
+    let n = 1;
+    while (i + n < words.length && n < pw.length && w(words[i + n]) === pw[n]) n++;
+    words.splice(i, n);
+    return words.join(' ');
+  }
+  return text;
+}
+
+export function parseCapture(input, partners = [], regionForCity = null) {
+  const r = parseQuick(input);
+  r.kind = VISIT_RE.test(' ' + r.title + ' ') ? 'visit' : 'task';
+  r.city = '';
+  r.region = '';
+  r.partnerId = '';
+  r.customer = '';
+
+  // Şehir
+  let rest = r.title;
+  const words = rest.split(/\s+/);
+  for (let i = words.length - 1; i >= 0; i--) {
+    const c = cityFromWord(words[i]);
+    if (c) {
+      r.city = c;
+      if (r.kind === 'visit') words.splice(i, 1);
+      break;
+    }
+  }
+  if (r.city) r.region = (regionForCity && regionForCity(r.city)) || CITY_REGION.get(r.city) || '';
+  rest = words.join(' ');
+
+  // Partner
+  const pm = findPartner(rest, partners);
+  if (pm) {
+    r.partnerId = pm.p.id;
+    if (!r.category || r.category === 'saha' && r.kind === 'task') r.category = 'partner';
+  }
+
+  // Müşteri adı her zaman hesaplanır; kullanıcı türü elle 'Ziyaret' yaparsa kullanılır
+  {
+    let c = rest.replace(VISIT_RE, ' ').replace(/(^|\s)(görüşme(si)?|toplantı(sı)?|randevu(su)?)(\s|$)/gi, ' ').replace(/\s+/g, ' ').trim();
+    if (pm) {
+      // "Delta ile ABC Market ziyareti" → partner Delta, müşteri ABC Market
+      const without = removePartner(c, pm.p.name).replace(/^(ile|ve|-)\s+/i, '').replace(/\s+(ile|ve)$/i, '').trim();
+      c = without || pm.p.name;
+    }
+    r.customer = c.replace(/^[-–:]\s*|\s*[-–:]$/g, '').trim();
+    if (r.kind === 'visit') r.category = 'saha';
+  }
   return r;
 }

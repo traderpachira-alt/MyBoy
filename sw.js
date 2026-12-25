@@ -1,6 +1,6 @@
 // MyBoy service worker: uygulama dosyalarını önbelleğe alır (çevrimdışı çalışma),
 // GitHub API isteklerine dokunmaz. Güncellemeler için VERSION değerini artırın.
-const VERSION = 'myboy-v1.0.0';
+const VERSION = 'myboy-v1.1.0';
 const ASSETS = [
   './',
   './index.html',
@@ -13,6 +13,7 @@ const ASSETS = [
   './js/reminders.js',
   './js/quickadd.js',
   './js/util.js',
+  './js/geo.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',

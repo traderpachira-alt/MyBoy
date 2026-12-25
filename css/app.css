@@ -259,3 +259,19 @@ main { max-width: 720px; margin: 0 auto; padding: 4px 16px; }
 @media (min-width: 760px) {
   .cards { grid-template-columns: 1fr 1fr; }
 }
+
+/* Asistan akışı */
+.nextup { margin-top: 14px; padding: 13px 16px; cursor: pointer; background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 70%, #7b2ff7)); color: #fff; }
+.nu-label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.9; }
+.nu-label span { text-transform: none; font-weight: 500; }
+.nu-title { font-size: 18px; font-weight: 700; margin-top: 2px; }
+.nu-sub { font-size: 14px; opacity: 0.85; }
+.card.cap { margin-top: 8px; padding: 10px 12px 12px; border: 1.5px solid var(--accent-soft); }
+.card.cap .seg { margin: 0 0 8px; }
+.cap-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; font-size: 14px; color: var(--muted); }
+.cap-line b { color: var(--text); font-weight: 600; }
+.card.cap .btns { margin-top: 10px; }
+.card.cap .btn { padding: 8px 14px; font-size: 14px; }
+.mini.warn { color: var(--orange); background: color-mix(in srgb, var(--orange) 14%, transparent); }
+.card.tip.evening { cursor: default; }
+.card.tip .btns { margin-top: 6px; }

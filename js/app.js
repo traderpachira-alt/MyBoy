@@ -5,13 +5,14 @@ import {
 } from './store.js';
 import { sync, connect, disconnect, isConfigured, onSync, syncState, icsUrl, parseImport } from './sync.js';
 import { checkReminders, updateBadge, askPermission, notifSupported, notifGranted, testNotification } from './reminders.js';
-import { parseQuick } from './quickadd.js';
+import { parseCapture } from './quickadd.js';
+import { CITIES, CITY_REGION } from './geo.js';
 import {
   todayKey, addDays, addMonths, parseKey, dkey, weekStart, monthStart, esc, fmtLong, fmtShort,
-  fmtMonth, relDay, agoText, WD_SHORT, debounce,
+  fmtMonth, relDay, agoText, WD_SHORT, debounce, timeToMin,
 } from './util.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view');
 const sheetRoot = $('#sheet');
@@ -30,6 +31,7 @@ const VISIT_PURPOSES = [
   'Tanışma / ilk ziyaret', 'Ürün / çözüm sunumu', 'Teklif görüşmesi', 'Sipariş & tahsilat takibi',
   'Partner ile ortak müşteri ziyareti', 'İlişki / memnuniyet ziyareti', 'Şikayet / destek', 'Eğitim',
 ];
+const OUTCOMES = { positive: ['🟢', 'Olumlu'], neutral: ['🟡', 'Nötr'], negative: ['🔴', 'Olumsuz'] };
 const TIERS = ['Distribütör', 'Platinum', 'Gold', 'Silver', 'Registered', 'Aday partner'];
 
 // ---------- Küçük bileşenler ----------
@@ -48,7 +50,7 @@ const icon = {
 const catDot = (c) => `<span class="dot" style="--c:${(CATS[c] || CATS.kisisel).color}"></span>`;
 const partnerName = (id) => (id && get('partners', id)?.name) || '';
 
-function taskRow(t, k, { overdue = false, showDate = false } = {}) {
+function taskRow(t, k, { overdue = false, showDate = false, extra = '' } = {}) {
   const done = isDone(t, k);
   const sub = [
     `${catDot(t.category)}${esc(CATS[t.category]?.label || 'Genel')}`,
@@ -63,12 +65,33 @@ function taskRow(t, k, { overdue = false, showDate = false } = {}) {
       <div class="row-title">${t.priority === 'high' ? '<b class="prio">!</b>' : ''}${esc(t.title)}</div>
       <div class="row-sub">${sub}</div>
     </div>
-    ${t.time ? `<div class="row-time">${esc(t.time)}</div>` : ''}
+    ${extra}${t.time ? `<div class="row-time">${esc(t.time)}</div>` : ''}
   </div>`;
 }
 
+// Ziyaret saati geçti ama raporu girilmedi mi?
+function visitNeedsReport(v, now = new Date()) {
+  if (v.deleted || (v.status || 'planned') !== 'planned') return false;
+  const k = todayKey();
+  if (v.date < k) return true;
+  if (v.date > k) return false;
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  return v.time ? timeToMin(v.time) + 45 <= nowMin : now.getHours() >= 17;
+}
+
+// Şehir için bölge: önce daha önce kullandığın bölge adı, yoksa coğrafi bölge
+function regionForCity(city) {
+  if (!city) return '';
+  const hit = [...live('visits'), ...live('partners')]
+    .filter((x) => x.city === city && x.region)
+    .sort((a, b) => ((a.updatedAt || '') > (b.updatedAt || '') ? -1 : 1))[0];
+  return hit?.region || CITY_REGION.get(city) || '';
+}
+
 function visitRow(v, { showDate = false } = {}) {
-  const st = { planned: '', done: '<span class="badge green">Tamamlandı</span>', cancelled: '<span class="badge">İptal</span>' }[v.status || 'planned'];
+  const oc = OUTCOMES[v.outcome];
+  const st = { planned: '', done: `<span class="badge green">${oc ? oc[0] + ' ' + oc[1] : 'Tamamlandı'}</span>`, cancelled: '<span class="badge">İptal</span>' }[v.status || 'planned'];
+  const needs = visitNeedsReport(v);
   const sub = [
     `${catDot('saha')}${esc([v.city, v.region].filter(Boolean).join(' / ') || 'Ziyaret')}`,
     showDate ? esc(relDay(v.date)) : '',
@@ -81,7 +104,8 @@ function visitRow(v, { showDate = false } = {}) {
       <div class="row-title">${esc(v.customer)} ${st}</div>
       <div class="row-sub">${sub}</div>
     </div>
-    ${v.time ? `<div class="row-time">${esc(v.time)}</div>` : ''}
+    ${needs ? `<button class="mini warn" data-act="report" data-id="${v.id}">Rapor gir</button>` : ''}
+    ${v.time && !needs ? `<div class="row-time">${esc(v.time)}</div>` : ''}
   </div>`;
 }
 
@@ -108,17 +132,32 @@ function greeting() {
 
 function renderToday() {
   const k = todayKey();
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
   const { tasks, visits } = itemsForDay(k);
   const od = overdueTasks();
   const openTasks = tasks.filter((t) => !isDone(t, k));
   const plannedVisits = visits.filter((v) => v.status === 'planned');
+  const reportDue = live('visits').filter((v) => visitNeedsReport(v)).sort((a, b) => (a.date + (a.time || '') < b.date + (b.time || '') ? -1 : 1));
   const pActions = live('partners').filter((p) => p.nextAction && p.nextActionDate && p.nextActionDate <= k)
     .sort((a, b) => (a.nextActionDate < b.nextActionDate ? -1 : 1));
   const contactDue = live('partners').filter((p) => partnerContactDue(p))
-    .sort((a, b) => (a.lastContact || '') < (b.lastContact || '') ? -1 : 1).slice(0, 5);
+    .sort((a, b) => ((a.lastContact || '') < (b.lastContact || '') ? -1 : 1)).slice(0, 5);
   const tom = addDays(k, 1);
   const tomItems = itemsForDay(tom);
   const tomCount = tomItems.tasks.length + tomItems.visits.length + tomItems.partnerActions.length;
+
+  // Ajanda: saatli ziyaret ve görevler tek zaman çizelgesinde
+  const timed = [
+    ...visits.filter((v) => v.time && v.status !== 'cancelled').map((v) => ({ time: v.time, kind: 'v', item: v })),
+    ...tasks.filter((t) => t.time).map((t) => ({ time: t.time, kind: 't', item: t })),
+  ].sort((a, b) => (a.time < b.time ? -1 : 1));
+  const isOpen = (x) => (x.kind === 'v' ? x.item.status === 'planned' : !isDone(x.item, k));
+  const next = timed.find((x) => isOpen(x) && timeToMin(x.time) >= nowMin - 15);
+  const untimedVisits = visits.filter((v) => !v.time && v.status !== 'cancelled');
+  const untimed = sortTasks(tasks.filter((t) => !t.time));
+  const todoBody = [...untimed.filter((t) => !isDone(t, k)), ...untimed.filter((t) => isDone(t, k))].map((t) => taskRow(t, k)).join('');
+  const agendaBody = [...untimedVisits.map((v) => visitRow(v)), ...timed.map((x) => (x.kind === 'v' ? visitRow(x.item) : taskRow(x.item, k)))].join('');
 
   let html = `<div class="hero">
     <div class="hello">${greeting()} 👋</div>
@@ -127,9 +166,26 @@ function renderToday() {
       <div class="stat"><b>${openTasks.length}</b><span>açık görev</span></div>
       <div class="stat"><b>${plannedVisits.length}</b><span>ziyaret</span></div>
       <div class="stat ${od.length ? 'warn' : ''}"><b>${od.length}</b><span>gecikmiş</span></div>
-      <div class="stat"><b>${pActions.length}</b><span>partner aksiyonu</span></div>
+      <div class="stat ${reportDue.length ? 'warn' : ''}"><b>${reportDue.length}</b><span>rapor bekleyen</span></div>
     </div>
   </div>`;
+
+  if (next) {
+    const mins = timeToMin(next.time) - nowMin;
+    const when = mins <= 0 ? 'şimdi' : mins < 60 ? `${mins} dk sonra` : `${Math.floor(mins / 60)} sa ${mins % 60 ? (mins % 60) + ' dk ' : ''}sonra`;
+    const it = next.item;
+    const title = next.kind === 'v' ? `📍 ${it.customer}` : it.title;
+    const sub = next.kind === 'v' ? [it.city, it.purpose].filter(Boolean).join(' · ') : CATS[it.category]?.label || '';
+    html += `<div class="card nextup" data-act="${next.kind === 'v' ? 'edit-visit' : 'edit-task'}" data-id="${it.id}" data-date="${k}">
+      <div class="nu-label">Sıradaki · ${esc(next.time)} <span>(${when})</span></div>
+      <div class="nu-title">${esc(title)}</div>${sub ? `<div class="nu-sub">${esc(sub)}</div>` : ''}
+    </div>`;
+  }
+
+  html += `<form class="quick" data-form="capture" autocomplete="off">
+    <input id="cap-input" name="q" placeholder="Ne yapalım? “yarın 10:00 Ege Lojistik ziyareti Manisa”" enterkeyhint="done">
+    <button class="btn-round" aria-label="Ekle">+</button>
+  </form><div id="cap-preview"></div>`;
 
   if (!isConfigured()) {
     html += `<div class="card tip" data-act="goto" data-tab="settings"><b>☁️ Senkronizasyonu kur</b><span>Verilerin şu an sadece bu cihazda. GitHub Gist bağlantısını kurarak tüm cihazlarında eşitle.</span></div>`;
@@ -137,18 +193,19 @@ function renderToday() {
   if (notifSupported() && Notification.permission === 'default') {
     html += `<div class="card tip" data-act="ask-notif"><b>🔔 Bildirimleri aç</b><span>Uygulama açıkken hatırlatma göstereyim ve ikon üzerinde rozet göstereyim.</span></div>`;
   }
+  const leftover = tasks.filter((t) => !isRecurring(t) && !isDone(t, k));
+  if (now.getHours() >= 17 && leftover.length) {
+    html += `<div class="card tip evening"><b>🌙 Gün sonu</b><span>Bugünden ${leftover.length} tek seferlik görev açık kaldı.</span>
+      <div class="btns"><button class="btn ghost" data-act="postpone-all">Hepsini yarına ertele</button></div></div>`;
+  }
 
-  html += `<form class="quick" data-form="quick" autocomplete="off">
-    <input id="quick-input" name="q" placeholder="Hızlı ekle: “yarın 10:00 bayi toplantısı #partner”" enterkeyhint="done">
-    <button class="btn-round" aria-label="Ekle">+</button>
-  </form><div class="quick-hint" id="quick-hint"></div>`;
-
-  html += section('Gecikmiş', od.map(({ task, date }) => taskRow(task, date, { overdue: true })).join(''));
-  html += section('Bugünün ziyaretleri', sortTasks(visits).map((v) => visitRow(v)).join(''));
-  const sorted = sortTasks(tasks);
-  const todayBody = [...sorted.filter((t) => !isDone(t, k)), ...sorted.filter((t) => isDone(t, k))]
-    .map((t) => taskRow(t, k)).join('');
-  html += section('Bugün', todayBody || empty('Bugün için görev yok. Yukarıdan hızlıca ekleyebilirsin.'));
+  html += section('Ziyaret raporu bekleyenler', reportDue.map((v) => visitRow(v, { showDate: v.date !== k })).join(''));
+  html += section('Gecikmiş', od.map(({ task, date }) => taskRow(task, date, {
+    overdue: true,
+    extra: isRecurring(task) ? '' : `<button class="mini" data-act="postpone" data-id="${task.id}" data-to="0">Bugüne al</button>`,
+  })).join(''));
+  html += section('Ajanda', agendaBody);
+  html += section('Yapılacaklar', todoBody || (agendaBody ? '' : empty('Bugün için plan yok. Yukarıya yazman yeterli: görev mi ziyaret mi ben anlarım.')));
   html += section('Partner aksiyonları', pActions.map((p) => partnerActionRow(p, k)).join(''));
   if (contactDue.length) {
     html += section('Temas zamanı gelen partnerler', contactDue.map((p) => `<div class="row" data-act="edit-partner" data-id="${p.id}">
@@ -297,7 +354,7 @@ function renderVisits() {
     : list.filter((v) => v.date < k || v.status !== 'planned').sort((a, b) => (a.date + (a.time || '') > b.date + (b.time || '') ? -1 : 1));
   const ms = monthStart(k);
   const thisMonth = all.filter((v) => v.date >= ms && v.date.slice(0, 7) === k.slice(0, 7) && v.status !== 'cancelled');
-  const missed = all.filter((v) => v.date < k && v.status === 'planned');
+  const missed = all.filter((v) => visitNeedsReport(v));
 
   let html = `<div class="seg">
     <button class="${ui.visitMode === 'upcoming' ? 'on' : ''}" data-act="visit-mode" data-mode="upcoming">Yaklaşan</button>
@@ -312,7 +369,7 @@ function renderVisits() {
     html += `<div class="chipbar"><button class="fchip ${!ui.region ? 'on' : ''}" data-act="region" data-r="">Tümü</button>${regions.map((r) => `<button class="fchip ${ui.region === r ? 'on' : ''}" data-act="region" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>`;
   }
   if (missed.length && ui.visitMode === 'upcoming') {
-    html += section('Durumu güncellenmemiş geçmiş ziyaretler', missed.map((v) => visitRow(v, { showDate: true })).join(''));
+    html += section('Rapor bekleyen ziyaretler', missed.map((v) => visitRow(v, { showDate: true })).join(''));
   }
   // Tarihe göre grupla
   const byDate = new Map();
@@ -446,7 +503,7 @@ function render() {
       el.value = keep.value;
       el.focus();
       try { el.setSelectionRange(keep.s, keep.e); } catch {}
-      if (keep.id === 'quick-input') updateQuickHint();
+      if (keep.id === 'cap-input') updateCapture();
     }
   }
   renderSyncDot();
@@ -528,6 +585,7 @@ function taskForm(t = {}, k = todayKey()) {
       </div>
       <label class="field"><span>İlgili partner</span><select name="partnerId">${partnerOpts(t.partnerId)}</select></label>
       <label class="field"><span>Notlar</span><textarea name="notes" rows="3">${esc(t.notes)}</textarea></label>
+      ${!isNew && !isRecurring(t) && !t.done ? `<div class="subhead">Ertele</div><div class="chips">${[['0', 'Bugün'], ['1', 'Yarın'], ['3', '3 gün'], ['mon', 'Pazartesi'], ['7', '1 hafta']].map(([to, l]) => `<button type="button" class="fchip" data-act="postpone" data-id="${t.id}" data-to="${to}" data-close>${l}</button>`).join('')}</div>` : ''}
       ${!isNew ? `<div class="btns">${isRecurring(t) ? `<button type="button" class="btn ghost" data-act="toggle" data-id="${t.id}" data-date="${k}" data-close>${isDone(t, k) ? 'Bu tekrarı geri al' : `${esc(fmtShort(k))} tekrarını tamamla`}</button>` : ''}<button type="button" class="btn ghost danger" data-act="delete" data-coll="tasks" data-id="${t.id}">Sil</button></div>` : ''}
     </div>
   </form>`;
@@ -571,7 +629,7 @@ function visitForm(v = {}) {
         <label class="field"><span>Şehir</span><input name="city" value="${esc(v.city)}" list="dl-cities"></label>
       </div>
       ${datalist('dl-regions', [...all.map((x) => x.region), ...live('partners').map((p) => p.region)])}
-      ${datalist('dl-cities', [...all.map((x) => x.city), ...live('partners').map((p) => p.city)])}
+      ${datalist('dl-cities', [...all.map((x) => x.city), ...live('partners').map((p) => p.city), ...CITIES])}
       <label class="field"><span>Adres</span><input name="address" value="${esc(v.address)}"></label>
       <label class="field"><span>Görüşülecek kişi</span><input name="contact" value="${esc(v.contact)}"></label>
       <label class="field"><span>Amaç</span><input name="purpose" value="${esc(v.purpose)}" list="dl-purposes"></label>
@@ -580,7 +638,12 @@ function visitForm(v = {}) {
         <label class="field"><span>İlgili partner</span><select name="partnerId">${partnerOpts(v.partnerId)}</select></label>
         <label class="field"><span>Hatırlatma</span><select name="remind">${opts(REMIND_OPTS, v.remind ?? (isNew ? '60' : ''))}</select></label>
       </div>
+      <div data-show="status=done" class="grid2">
+        <label class="field"><span>Sonuç</span><select name="outcome">${opts([['', '—'], ...Object.entries(OUTCOMES).map(([key, [e, l]]) => [key, `${e} ${l}`])], v.outcome || '')}</select></label>
+        <label class="field"><span>Fırsat / potansiyel</span><input name="opportunity" value="${esc(v.opportunity)}"></label>
+      </div>
       <label class="field"><span>Notlar / görüşme sonucu</span><textarea name="notes" rows="4">${esc(v.notes)}</textarea></label>
+      ${!isNew && visitNeedsReport(v) ? `<button type="button" class="btn" data-act="report" data-id="${v.id}">📝 Ziyaret raporu gir</button>` : ''}
       <div class="subhead">Takip görevi (opsiyonel)</div>
       <div class="grid2">
         <label class="field"><span>Takip aksiyonu</span><input name="followUp" placeholder="örn. Teklif gönder"></label>
@@ -615,7 +678,8 @@ function partnerForm(p = {}) {
       ${datalist('dl-tiers', [...TIERS, ...live('partners').map((x) => x.tier)])}
       ${datalist('dl-pregions', [...live('partners').map((x) => x.region), ...live('visits').map((x) => x.region)])}
       <div class="grid2">
-        <label class="field"><span>Şehir</span><input name="city" value="${esc(p.city)}"></label>
+        <label class="field"><span>Şehir</span><input name="city" value="${esc(p.city)}" list="dl-allcities"></label>
+        ${datalist('dl-allcities', CITIES)}
         <label class="field"><span>Yetkili kişi</span><input name="contactName" value="${esc(p.contactName)}"></label>
       </div>
       <div class="grid2">
@@ -676,22 +740,114 @@ function templatesSheet() {
 }
 
 // ---------- Hızlı ekleme ----------
-function updateQuickHint() {
-  const inp = $('#quick-input');
-  const hint = $('#quick-hint');
-  if (!inp || !hint) return;
-  if (!inp.value.trim()) {
-    hint.innerHTML = '';
+let capKind = null; // kullanıcı türü elle değiştirdiyse
+function currentCapture() {
+  const inp = $('#cap-input');
+  if (!inp || !inp.value.trim()) return null;
+  const r = parseCapture(inp.value, live('partners'), regionForCity);
+  if (capKind) r.kind = capKind;
+  return r;
+}
+
+function updateCapture() {
+  const box = $('#cap-preview');
+  if (!box) return;
+  const r = currentCapture();
+  if (!r) {
+    capKind = null;
+    box.innerHTML = '';
     return;
   }
-  const r = parseQuick(inp.value);
-  hint.innerHTML = [
-    `📅 ${esc(relDay(r.due))}${r.time ? ' ' + esc(r.time) : ''}`,
-    r.repeat.type !== 'none' ? `${icon.repeat} ${esc(repeatLabel({ ...r }))}` : '',
-    r.category ? `${catDot(r.category)}${esc(CATS[r.category].label)}` : '',
-    r.priority === 'high' ? '<b class="prio">! Yüksek</b>' : '',
-    `“${esc(r.title || '…')}”`,
-  ].filter(Boolean).join('<i class="sep"></i>');
+  const when = `📅 ${esc(relDay(r.due))}${r.time ? ' ' + esc(r.time) : ''}`;
+  const pn = r.partnerId ? `🤝 ${esc(partnerName(r.partnerId))}` : '';
+  const line = r.kind === 'visit'
+    ? [`<b>📍 ${esc(r.customer || 'Müşteri adı?')}</b>`, when, r.city ? esc([r.city, r.region].filter(Boolean).join(' / ')) : '', pn]
+    : [`<b>${esc(r.title || '…')}</b>`, when, r.repeat.type !== 'none' ? `${icon.repeat} ${esc(repeatLabel({ ...r }))}` : '',
+      r.category ? `${catDot(r.category)}${esc(CATS[r.category].label)}` : '', pn, r.priority === 'high' ? '<b class="prio">! Yüksek</b>' : ''];
+  box.innerHTML = `<div class="card cap">
+    <div class="seg small">
+      <button type="button" class="${r.kind === 'task' ? 'on' : ''}" data-act="cap-kind" data-kind="task">✓ Görev</button>
+      <button type="button" class="${r.kind === 'visit' ? 'on' : ''}" data-act="cap-kind" data-kind="visit">📍 Ziyaret</button>
+    </div>
+    <div class="cap-line">${line.filter(Boolean).join('<i class="sep"></i>')}</div>
+    <div class="btns"><button type="button" class="btn" data-act="cap-save">Kaydet</button><button type="button" class="btn ghost" data-act="cap-detail">Detay ekle</button></div>
+  </div>`;
+}
+
+function clearCapture() {
+  const inp = $('#cap-input');
+  if (inp) inp.value = '';
+  capKind = null;
+  updateCapture();
+}
+
+function captureToRecord(r) {
+  if (r.kind === 'visit') {
+    return {
+      customer: r.customer || (r.partnerId ? partnerName(r.partnerId) : r.title), date: r.due, time: r.time, city: r.city, region: r.region,
+      partnerId: r.partnerId, status: 'planned', remind: '60', purpose: '', notes: '', address: '', contact: '',
+    };
+  }
+  return {
+    title: r.title, category: r.category || 'kisisel', due: r.due, time: r.time, repeat: r.repeat,
+    priority: r.priority, remind: '0', notes: '', partnerId: r.partnerId,
+  };
+}
+
+function saveCapture() {
+  const r = currentCapture();
+  if (!r) return;
+  const rec = captureToRecord(r);
+  if (r.kind === 'visit') {
+    if (!rec.customer) return toast('Müşteri adını yaz');
+    upsert('visits', rec);
+    toast(`Ziyaret planlandı: ${relDay(rec.date)}${rec.time ? ' ' + rec.time : ''}`);
+  } else {
+    if (!rec.title) return toast('Ne yapılacağını yaz');
+    upsert('tasks', rec);
+    toast(`Görev eklendi: ${relDay(rec.due)}${rec.time ? ' ' + rec.time : ''}`);
+  }
+  clearCapture();
+}
+
+// ---------- Ziyaret raporu ----------
+function reportForm(v) {
+  return `<form data-form="report" data-id="${v.id}">
+    ${sheetHead('Ziyaret raporu', true)}
+    <div class="sheet-body">
+      <div class="card pad"><b>📍 ${esc(v.customer)}</b>
+        <div class="help" style="margin-top:2px">${esc([fmtLong(v.date), v.time, v.city, v.purpose].filter(Boolean).join(' · '))}${v.partnerId ? ` · 🤝 ${esc(partnerName(v.partnerId))}` : ''}</div></div>
+      <div class="subhead">Görüşme nasıl geçti?</div>
+      <div class="seg small">${Object.entries(OUTCOMES).map(([key, [e, l]]) => `<label><input type="radio" name="outcome" value="${key}" ${(v.outcome || 'positive') === key ? 'checked' : ''}><span>${e} ${l}</span></label>`).join('')}</div>
+      <label class="field"><span>Görüşme notları</span><textarea name="notes" rows="5" placeholder="Konuşulanlar, talepler, rakip bilgisi, fırsatlar…">${esc(v.notes)}</textarea></label>
+      <label class="field"><span>Fırsat / potansiyel (ops.)</span><input name="opportunity" value="${esc(v.opportunity)}" placeholder="ör. 250 lisans, Q1 bütçesi"></label>
+      <div class="subhead">Takip</div>
+      <label class="field"><span>Sonraki adım (görev olarak eklenir)</span><input name="followUp" placeholder="ör. Teklif gönder"></label>
+      <div class="chips">${[['1', 'Yarın'], ['3', '3 gün'], ['7', '1 hafta'], ['14', '2 hafta']].map(([d, l]) => `<label class="chip"><input type="radio" name="fuDays" value="${d}" ${d === '3' ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
+      <label class="field"><span>Sonraki ziyaret (ops.)</span><input type="date" name="nextVisit"></label>
+      <div class="btns"><button type="button" class="btn ghost danger" data-act="visit-cancel" data-id="${v.id}">Ziyaret yapılmadı</button></div>
+    </div>
+  </form>`;
+}
+
+function reportPicker() {
+  const list = live('visits').filter((v) => (v.status || 'planned') === 'planned' && v.date <= todayKey())
+    .sort((a, b) => (a.date + (a.time || '') > b.date + (b.time || '') ? -1 : 1));
+  return `${sheetHead('Hangi ziyaret?', false)}<div class="sheet-body">
+    <div class="card list">${list.map((v) => `<div class="row" data-act="report" data-id="${v.id}">
+      <div class="row-icon" style="--c:${CATS.saha.color}">${icon.pin}</div>
+      <div class="row-main"><div class="row-title">${esc(v.customer)}</div><div class="row-sub">${esc([relDay(v.date), v.time, v.city].filter(Boolean).join(' · '))}</div></div>
+      <div class="row-time">${icon.chevR}</div></div>`).join('') || empty('Raporu girilecek ziyaret yok. Bugün veya geçmişte planlanmış ziyaretler burada görünür.')}</div>
+  </div>`;
+}
+
+function postponeTarget(to) {
+  if (to === 'mon') {
+    let d = addDays(todayKey(), 1);
+    while (parseKey(d).getDay() !== 1) d = addDays(d, 1);
+    return d;
+  }
+  return addDays(todayKey(), Number(to) || 0);
 }
 
 // ---------- Olaylar ----------
@@ -757,6 +913,41 @@ const actions = {
     toast('Silindi');
   },
   'close-sheet': () => closeSheet(),
+  'cap-kind': (el) => { capKind = el.dataset.kind; updateCapture(); },
+  'cap-save': () => saveCapture(),
+  'cap-detail': () => {
+    const r = currentCapture();
+    if (!r) return;
+    const rec = captureToRecord(r);
+    clearCapture();
+    openSheet(r.kind === 'visit' ? visitForm(rec) : taskForm(rec, rec.due));
+  },
+  report: (el) => {
+    const v = get('visits', el.dataset.id);
+    if (v) openSheet(reportForm(v));
+  },
+  'report-picker': () => openSheet(reportPicker()),
+  'visit-cancel': (el) => {
+    const v = get('visits', el.dataset.id);
+    if (!v || !confirm('Ziyaret yapılmadı olarak işaretlensin mi?')) return;
+    upsert('visits', { ...v, status: 'cancelled' });
+    closeSheet();
+    toast('Ziyaret iptal edildi');
+  },
+  postpone: (el) => {
+    const t = get('tasks', el.dataset.id);
+    if (!t) return;
+    const due = postponeTarget(el.dataset.to);
+    upsert('tasks', { ...t, due });
+    if (el.hasAttribute('data-close')) closeSheet();
+    toast(`Taşındı: ${relDay(due)}`);
+  },
+  'postpone-all': () => {
+    const k = todayKey();
+    const list = live('tasks').filter((t) => !isRecurring(t) && !t.done && t.due === k);
+    for (const t of list) upsert('tasks', { ...t, due: addDays(k, 1) });
+    toast(`${list.length} görev yarına ertelendi`);
+  },
   fab: () => {
     if (ui.tab === 'visits') return openSheet(visitForm());
     if (ui.tab === 'partners') return openSheet(partnerForm());
@@ -764,7 +955,8 @@ const actions = {
     openSheet(`${sheetHead('Ekle', false)}<div class="sheet-body">
       <div class="menu">
         <button data-act="new" data-kind="task" data-date="${k}"><span style="--c:${CATS.yonetim.color}">✓</span>Görev<em>Tek seferlik veya tekrarlı (günlük / haftalık / aylık)</em></button>
-        <button data-act="new" data-kind="visit" data-date="${k}"><span style="--c:${CATS.saha.color}">📍</span>Müşteri ziyareti<em>Bölge, müşteri, amaç ve takip</em></button>
+        <button data-act="new" data-kind="visit" data-date="${k}"><span style="--c:${CATS.saha.color}">📍</span>Ziyaret planla<em>Müşteri, şehir/bölge, amaç, partner</em></button>
+        <button data-act="report-picker"><span style="--c:${CATS.saha.color}">📝</span>Ziyaret raporu gir<em>Yapılan ziyaretin sonucu, notlar ve takip</em></button>
         <button data-act="new" data-kind="partner"><span style="--c:${CATS.partner.color}">🤝</span>Partner<em>Satış partneri / bayi kaydı</em></button>
         <button data-act="templates"><span style="--c:${CATS.rapor.color}">📋</span>Rutin şablonları<em>Hazır kanal satış rutinlerinden seç</em></button>
       </div></div>`);
@@ -825,7 +1017,7 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'quick-input') updateQuickHint();
+  if (e.target.id === 'cap-input') updateCapture();
   if (e.target.dataset.input === 'pq') {
     ui.pq = e.target.value;
     saveUi();
@@ -835,7 +1027,10 @@ document.addEventListener('input', (e) => {
 
 document.addEventListener('change', (e) => {
   const form = e.target.closest('form');
-  if (form && sheetRoot.contains(form)) updateVisibility(form);
+  if (form && sheetRoot.contains(form)) {
+    updateVisibility(form);
+    if (e.target.name === 'city' && form.region && !form.region.value) form.region.value = regionForCity(e.target.value.trim());
+  }
   const s = e.target.dataset.setting;
   if (s) {
     let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
@@ -850,18 +1045,8 @@ document.addEventListener('submit', async (e) => {
   const form = e.target;
   e.preventDefault();
   const kind = form.dataset.form;
-  if (kind === 'quick') {
-    const q = form.q.value.trim();
-    if (!q) return;
-    const r = parseQuick(q);
-    if (!r.title) return toast('Başlık boş olamaz');
-    upsert('tasks', {
-      title: r.title, category: r.category || 'kisisel', due: r.due, time: r.time, repeat: r.repeat,
-      priority: r.priority, remind: '0', notes: '',
-    });
-    form.q.value = '';
-    updateQuickHint();
-    toast(`Eklendi: ${relDay(r.due)}${r.time ? ' ' + r.time : ''}`);
+  if (kind === 'capture') {
+    saveCapture();
   } else if (kind === 'task') {
     const data = readTaskForm(form);
     const old = form.dataset.id ? get('tasks', form.dataset.id) : {};
@@ -870,7 +1055,7 @@ document.addEventListener('submit', async (e) => {
     toast('Kaydedildi');
   } else if (kind === 'visit') {
     const f = new FormData(form);
-    const data = Object.fromEntries(['customer', 'status', 'date', 'time', 'region', 'city', 'address', 'contact', 'purpose', 'partnerId', 'remind', 'notes'].map((n) => [n, (f.get(n) || '').trim()]));
+    const data = Object.fromEntries(['customer', 'status', 'date', 'time', 'region', 'city', 'address', 'contact', 'purpose', 'partnerId', 'remind', 'notes', 'outcome', 'opportunity'].map((n) => [n, (f.get(n) || '').trim()]));
     const old = form.dataset.id ? get('visits', form.dataset.id) : {};
     const v = upsert('visits', { ...old, ...data });
     // Tamamlanan ziyaret partnerin son temas tarihini günceller
@@ -887,6 +1072,32 @@ document.addEventListener('submit', async (e) => {
     }
     closeSheet();
     toast(fu ? 'Ziyaret ve takip görevi kaydedildi' : 'Kaydedildi');
+  } else if (kind === 'report') {
+    const f = new FormData(form);
+    const v0 = get('visits', form.dataset.id);
+    if (!v0) return closeSheet();
+    const v = upsert('visits', {
+      ...v0, status: 'done', outcome: f.get('outcome') || 'neutral', notes: (f.get('notes') || '').trim(),
+      opportunity: (f.get('opportunity') || '').trim(), reportedAt: new Date().toISOString(),
+    });
+    if (v.partnerId) {
+      const p = get('partners', v.partnerId);
+      if (p && (!p.lastContact || p.lastContact < v.date)) upsert('partners', { ...p, lastContact: v.date });
+    }
+    const fu = (f.get('followUp') || '').trim();
+    if (fu) {
+      upsert('tasks', {
+        title: `${fu} – ${v.customer}`, category: v.partnerId ? 'partner' : 'saha', due: addDays(todayKey(), Number(f.get('fuDays')) || 3),
+        time: '', repeat: { type: 'none' }, remind: '0', priority: 'normal', partnerId: v.partnerId || '', notes: `Ziyaret: ${v.customer} (${fmtShort(v.date)})`,
+      });
+    }
+    const nv = f.get('nextVisit');
+    if (nv) {
+      const { id, createdAt, updatedAt, outcome, notes, opportunity, reportedAt, ...base } = v;
+      upsert('visits', { ...base, date: nv, status: 'planned', notes: '', remind: v.remind || '60' });
+    }
+    closeSheet();
+    toast(['Rapor kaydedildi', fu && 'takip görevi eklendi', nv && 'sonraki ziyaret planlandı'].filter(Boolean).join(', '));
   } else if (kind === 'partner') {
     const f = new FormData(form);
     const data = Object.fromEntries(['name', 'tier', 'region', 'city', 'contactName', 'phone', 'email', 'lastContact', 'contactDays', 'nextAction', 'nextActionDate', 'notes'].map((n) => [n, (f.get(n) || '').trim()]));
