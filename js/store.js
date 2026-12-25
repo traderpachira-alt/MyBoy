@@ -238,3 +238,26 @@ export const sortTasks = (arr) =>
     const pr = { high: 0, normal: 1, low: 2 };
     return (pr[a.priority] ?? 1) - (pr[b.priority] ?? 1);
   });
+
+// --- Alt görevler (kontrol listesi) ---
+// Tek seferlik kayıtlarda her maddenin "done" alanı; tekrarlı görevlerde liste her tekrarda
+// sıfırdan başlar ve tamamlananlar subDone[tarih][maddeId] içinde tutulur.
+export const subsOf = (r) => (r && Array.isArray(r.subtasks) ? r.subtasks : []);
+export const isSubDone = (r, s, k) => (isRecurring(r) ? !!(r.subDone && r.subDone[k] && r.subDone[k][s.id]) : !!s.done);
+export function subProgress(r, k) {
+  const l = subsOf(r);
+  return { total: l.length, done: l.filter((s) => isSubDone(r, s, k)).length };
+}
+export function toggleSub(c, r, subId, k) {
+  if (isRecurring(r)) {
+    const subDone = { ...(r.subDone || {}) };
+    const day = { ...(subDone[k] || {}) };
+    if (day[subId]) delete day[subId];
+    else day[subId] = true;
+    subDone[k] = day;
+    const cut = addDays(todayKey(), -120);
+    for (const key of Object.keys(subDone)) if (key < cut || !Object.keys(subDone[key]).length) delete subDone[key];
+    return upsert(c, { ...r, subDone });
+  }
+  return upsert(c, { ...r, subtasks: subsOf(r).map((s) => (s.id === subId ? { ...s, done: !s.done } : s)) });
+}

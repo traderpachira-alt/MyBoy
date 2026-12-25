@@ -275,3 +275,23 @@ main { max-width: 720px; margin: 0 auto; padding: 4px 16px; }
 .mini.warn { color: var(--orange); background: color-mix(in srgb, var(--orange) 14%, transparent); }
 .card.tip.evening { cursor: default; }
 .card.tip .btns { margin-top: 6px; }
+
+/* Alt görevler */
+.subchip { font-size: 12px; font-weight: 600; color: var(--accent); background: var(--accent-soft); padding: 1px 7px; border-radius: 10px; }
+.subchip.all { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); }
+.subinline { padding: 0 14px 8px 52px; margin-top: -4px; }
+.list .subinline + .row { border-top: 0.5px solid var(--line); }
+.sub { display: flex; align-items: center; gap: 10px; padding: 5px 0; min-height: 34px; }
+.sub-title { flex: 1; font-size: 15px; overflow-wrap: anywhere; }
+.sub.done .sub-title { color: var(--muted); text-decoration: line-through; }
+.check.sm { width: 22px; height: 22px; border-width: 1.75px; font-size: 13px; }
+.sub.done .check.sm { background: var(--green); border-color: var(--green); color: #fff; }
+.sublist .sub { padding: 8px 14px; }
+.sublist .sub + .sub { border-top: 0.5px solid var(--line); }
+.sub-del { width: 28px; height: 28px; border-radius: 50%; color: var(--muted); font-size: 20px; line-height: 1; }
+.sub-del:active { background: var(--fill); }
+.sub-add { display: flex; gap: 8px; align-items: center; }
+.sub-add input { flex: 1; min-width: 0; border: 0; background: var(--card); border-radius: 10px; padding: 10px 12px; font-size: 16px; outline: none; min-height: 44px; }
+.sub-add input:focus { box-shadow: 0 0 0 2px var(--accent); }
+.sub-add .mini { padding: 10px 14px; }
+.sheet-body > * { flex-shrink: 0; }

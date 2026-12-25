@@ -1,7 +1,7 @@
 import {
   state, saveCfg, onChange, live, get, upsert, remove, setSettings, replaceData, merge, CATS,
   occursOn, isDone, toggleDone, isRecurring, repeatLabel, itemsForDay, overdueTasks,
-  partnerContactDue, sortTasks,
+  partnerContactDue, sortTasks, subsOf, isSubDone, subProgress, toggleSub,
 } from './store.js';
 import { sync, connect, disconnect, isConfigured, onSync, syncState, icsUrl, parseImport } from './sync.js';
 import { checkReminders, updateBadge, askPermission, notifSupported, notifGranted, testNotification } from './reminders.js';
@@ -9,10 +9,10 @@ import { parseCapture } from './quickadd.js';
 import { CITIES, CITY_REGION } from './geo.js';
 import {
   todayKey, addDays, addMonths, parseKey, dkey, weekStart, monthStart, esc, fmtLong, fmtShort,
-  fmtMonth, relDay, agoText, WD_SHORT, debounce, timeToMin,
+  fmtMonth, relDay, agoText, WD_SHORT, debounce, timeToMin, uid,
 } from './util.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view');
 const sheetRoot = $('#sheet');
@@ -50,6 +50,29 @@ const icon = {
 const catDot = (c) => `<span class="dot" style="--c:${(CATS[c] || CATS.kisisel).color}"></span>`;
 const partnerName = (id) => (id && get('partners', id)?.name) || '';
 
+// ---------- Alt görevler ----------
+// Satır altındaki listenin açık/kapalı durumu (oturum boyunca). Varsayılan: Bugün ekranında açık.
+const subView = new Map();
+const subKey = (coll, id, k) => `${coll}|${id}|${k}`;
+function subChip(coll, rec, k) {
+  const { total, done } = subProgress(rec, k);
+  if (!total) return '';
+  return `<button class="subchip ${done === total ? 'all' : ''}" data-act="sub-expand" data-key="${subKey(coll, rec.id, k)}">☑ ${done}/${total}</button>`;
+}
+function subItems(coll, rec, k, editable) {
+  return subsOf(rec).map((x) => `<div class="sub ${isSubDone(rec, x, k) ? 'done' : ''}">
+    <button type="button" class="check sm" data-act="sub-toggle" data-coll="${coll}" data-id="${rec.id || ''}" data-sub="${x.id}" data-date="${k}" aria-label="İşaretle">${icon.check}</button>
+    <span class="sub-title">${esc(x.title)}</span>
+    ${editable ? `<button type="button" class="sub-del" data-act="sub-del" data-coll="${coll}" data-id="${rec.id || ''}" data-sub="${x.id}" aria-label="Sil">×</button>` : ''}
+  </div>`).join('');
+}
+function subInline(coll, rec, k, finished) {
+  if (!subsOf(rec).length) return '';
+  const key = subKey(coll, rec.id, k);
+  const open = subView.has(key) ? subView.get(key) : ui.tab === 'today' && !finished;
+  return open ? `<div class="subinline">${subItems(coll, rec, k, false)}</div>` : '';
+}
+
 function taskRow(t, k, { overdue = false, showDate = false, extra = '' } = {}) {
   const done = isDone(t, k);
   const sub = [
@@ -58,6 +81,7 @@ function taskRow(t, k, { overdue = false, showDate = false, extra = '' } = {}) {
     isRecurring(t) ? `${icon.repeat}${esc(repeatLabel(t))}` : '',
     t.partnerId ? `🤝 ${esc(partnerName(t.partnerId))}` : '',
     t.remind !== '' && t.remind != null && !done ? icon.bell : '',
+    subChip('tasks', t, k),
   ].filter(Boolean).join('<i class="sep"></i>');
   return `<div class="row ${done ? 'done' : ''}" data-act="edit-task" data-id="${t.id}" data-date="${k}">
     <button class="check" data-act="toggle" data-id="${t.id}" data-date="${k}" aria-label="Tamamla">${icon.check}</button>
@@ -66,7 +90,7 @@ function taskRow(t, k, { overdue = false, showDate = false, extra = '' } = {}) {
       <div class="row-sub">${sub}</div>
     </div>
     ${extra}${t.time ? `<div class="row-time">${esc(t.time)}</div>` : ''}
-  </div>`;
+  </div>${subInline('tasks', t, k, done)}`;
 }
 
 // Ziyaret saati geçti ama raporu girilmedi mi?
@@ -97,6 +121,7 @@ function visitRow(v, { showDate = false } = {}) {
     showDate ? esc(relDay(v.date)) : '',
     v.purpose ? esc(v.purpose) : '',
     v.partnerId ? `🤝 ${esc(partnerName(v.partnerId))}` : '',
+    subChip('visits', v, v.date),
   ].filter(Boolean).join('<i class="sep"></i>');
   return `<div class="row visit ${v.status === 'done' ? 'done-soft' : ''} ${v.status === 'cancelled' ? 'cancelled' : ''}" data-act="edit-visit" data-id="${v.id}">
     <div class="row-icon" style="--c:${CATS.saha.color}">${icon.pin}</div>
@@ -106,7 +131,7 @@ function visitRow(v, { showDate = false } = {}) {
     </div>
     ${needs ? `<button class="mini warn" data-act="report" data-id="${v.id}">Rapor gir</button>` : ''}
     ${v.time && !needs ? `<div class="row-time">${esc(v.time)}</div>` : ''}
-  </div>`;
+  </div>${subInline('visits', v, v.date, (v.status || 'planned') !== 'planned')}`;
 }
 
 function partnerActionRow(p, k) {
@@ -554,6 +579,40 @@ function updateVisibility(form) {
   });
 }
 
+let draftSubs = []; // henüz kaydedilmemiş (yeni) kayıt için alt görevler
+function checklistBlock(coll, rec, k, title) {
+  if (!rec.id) draftSubs = subsOf(rec).map((x) => ({ ...x }));
+  const body = rec.id ? rec : { subtasks: draftSubs };
+  return `<div class="subhead">${title}</div>
+    <div class="card list inset sublist" id="sheet-subs" data-coll="${coll}" data-id="${rec.id || ''}" data-date="${k}">${subItems(coll, body, k, true) || '<div class="empty small">Henüz madde yok</div>'}</div>
+    <div class="sub-add"><input id="sub-input" placeholder="+ Madde ekle (Enter)" enterkeyhint="done" autocomplete="off"><button type="button" class="mini" data-act="sub-add">Ekle</button></div>`;
+}
+function refreshSheetSubs() {
+  const box = $('#sheet-subs');
+  if (!box) return;
+  const { coll, id, date } = box.dataset;
+  const rec = id ? get(coll, id) : { subtasks: draftSubs };
+  if (!rec) return;
+  box.innerHTML = subItems(coll, rec, date, true) || '<div class="empty small">Henüz madde yok</div>';
+}
+function addSubFromInput() {
+  const inp = $('#sub-input');
+  const box = $('#sheet-subs');
+  if (!inp || !box) return;
+  // Virgülle birden fazla madde eklenebilir
+  const titles = inp.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
+  if (!titles.length) return;
+  const items = titles.map((title) => ({ id: uid(), title, done: false }));
+  const { coll, id } = box.dataset;
+  if (id) {
+    const r = get(coll, id);
+    if (r) upsert(coll, { ...r, subtasks: [...subsOf(r), ...items] });
+  } else draftSubs.push(...items);
+  inp.value = '';
+  refreshSheetSubs();
+  inp.focus();
+}
+
 function taskForm(t = {}, k = todayKey()) {
   const r = t.repeat || { type: 'none' };
   const due = t.due || k;
@@ -584,6 +643,7 @@ function taskForm(t = {}, k = todayKey()) {
         <label class="field"><span>Öncelik</span><select name="priority">${opts([['low', 'Düşük'], ['normal', 'Normal'], ['high', 'Yüksek']], t.priority || 'normal')}</select></label>
       </div>
       <label class="field"><span>İlgili partner</span><select name="partnerId">${partnerOpts(t.partnerId)}</select></label>
+      ${checklistBlock('tasks', t, k, 'Alt görevler')}
       <label class="field"><span>Notlar</span><textarea name="notes" rows="3">${esc(t.notes)}</textarea></label>
       ${!isNew && !isRecurring(t) && !t.done ? `<div class="subhead">Ertele</div><div class="chips">${[['0', 'Bugün'], ['1', 'Yarın'], ['3', '3 gün'], ['mon', 'Pazartesi'], ['7', '1 hafta']].map(([to, l]) => `<button type="button" class="fchip" data-act="postpone" data-id="${t.id}" data-to="${to}" data-close>${l}</button>`).join('')}</div>` : ''}
       ${!isNew ? `<div class="btns">${isRecurring(t) ? `<button type="button" class="btn ghost" data-act="toggle" data-id="${t.id}" data-date="${k}" data-close>${isDone(t, k) ? 'Bu tekrarı geri al' : `${esc(fmtShort(k))} tekrarını tamamla`}</button>` : ''}<button type="button" class="btn ghost danger" data-act="delete" data-coll="tasks" data-id="${t.id}">Sil</button></div>` : ''}
@@ -638,6 +698,7 @@ function visitForm(v = {}) {
         <label class="field"><span>İlgili partner</span><select name="partnerId">${partnerOpts(v.partnerId)}</select></label>
         <label class="field"><span>Hatırlatma</span><select name="remind">${opts(REMIND_OPTS, v.remind ?? (isNew ? '60' : ''))}</select></label>
       </div>
+      ${checklistBlock('visits', v, v.date || todayKey(), 'Hazırlık / yapılacaklar')}
       <div data-show="status=done" class="grid2">
         <label class="field"><span>Sonuç</span><select name="outcome">${opts([['', '—'], ...Object.entries(OUTCOMES).map(([key, [e, l]]) => [key, `${e} ${l}`])], v.outcome || '')}</select></label>
         <label class="field"><span>Fırsat / potansiyel</span><input name="opportunity" value="${esc(v.opportunity)}"></label>
@@ -764,6 +825,7 @@ function updateCapture() {
     ? [`<b>📍 ${esc(r.customer || 'Müşteri adı?')}</b>`, when, r.city ? esc([r.city, r.region].filter(Boolean).join(' / ')) : '', pn]
     : [`<b>${esc(r.title || '…')}</b>`, when, r.repeat.type !== 'none' ? `${icon.repeat} ${esc(repeatLabel({ ...r }))}` : '',
       r.category ? `${catDot(r.category)}${esc(CATS[r.category].label)}` : '', pn, r.priority === 'high' ? '<b class="prio">! Yüksek</b>' : ''];
+  if (r.subtasks && r.subtasks.length) line.push(`☑ ${r.subtasks.length} alt görev: ${esc(r.subtasks.join(', '))}`);
   box.innerHTML = `<div class="card cap">
     <div class="seg small">
       <button type="button" class="${r.kind === 'task' ? 'on' : ''}" data-act="cap-kind" data-kind="task">✓ Görev</button>
@@ -782,15 +844,16 @@ function clearCapture() {
 }
 
 function captureToRecord(r) {
+  const subs = (r.subtasks || []).map((title) => ({ id: uid(), title, done: false }));
   if (r.kind === 'visit') {
     return {
       customer: r.customer || (r.partnerId ? partnerName(r.partnerId) : r.title), date: r.due, time: r.time, city: r.city, region: r.region,
-      partnerId: r.partnerId, status: 'planned', remind: '60', purpose: '', notes: '', address: '', contact: '',
+      partnerId: r.partnerId, status: 'planned', remind: '60', purpose: '', notes: '', address: '', contact: '', subtasks: subs,
     };
   }
   return {
     title: r.title, category: r.category || 'kisisel', due: r.due, time: r.time, repeat: r.repeat,
-    priority: r.priority, remind: '0', notes: '', partnerId: r.partnerId,
+    priority: r.priority, remind: '0', notes: '', partnerId: r.partnerId, subtasks: subs,
   };
 }
 
@@ -915,6 +978,38 @@ const actions = {
   'close-sheet': () => closeSheet(),
   'cap-kind': (el) => { capKind = el.dataset.kind; updateCapture(); },
   'cap-save': () => saveCapture(),
+  'sub-add': () => addSubFromInput(),
+  'sub-expand': (el) => {
+    const key = el.dataset.key;
+    const row = el.closest('.row');
+    const isOpen = !!(row && row.nextElementSibling && row.nextElementSibling.classList.contains('subinline'));
+    subView.set(key, !isOpen);
+    render();
+  },
+  'sub-toggle': (el) => {
+    const { coll, id, sub, date } = el.dataset;
+    if (!id) {
+      const x = draftSubs.find((d) => d.id === sub);
+      if (x) x.done = !x.done;
+      return refreshSheetSubs();
+    }
+    const r = get(coll, id);
+    if (!r) return;
+    const nr = toggleSub(coll, r, sub, date);
+    refreshSheetSubs();
+    const { total, done } = subProgress(nr, date);
+    const parentDone = coll === 'tasks' ? isDone(nr, date) : nr.status !== 'planned';
+    if (total && done === total && !parentDone) toast(coll === 'tasks' ? 'Tüm alt görevler tamam ✓ Ana görevi de işaretleyebilirsin' : 'Hazırlık tamam ✓');
+  },
+  'sub-del': (el) => {
+    const { coll, id, sub } = el.dataset;
+    if (!id) draftSubs = draftSubs.filter((d) => d.id !== sub);
+    else {
+      const r = get(coll, id);
+      if (r) upsert(coll, { ...r, subtasks: subsOf(r).filter((x) => x.id !== sub) });
+    }
+    refreshSheetSubs();
+  },
   'cap-detail': () => {
     const r = currentCapture();
     if (!r) return;
@@ -1041,6 +1136,13 @@ document.addEventListener('change', (e) => {
   if (e.target.dataset.file === 'import') importFile(e.target.files[0]);
 });
 
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.id === 'sub-input') {
+    e.preventDefault();
+    addSubFromInput();
+  }
+});
+
 document.addEventListener('submit', async (e) => {
   const form = e.target;
   e.preventDefault();
@@ -1050,14 +1152,14 @@ document.addEventListener('submit', async (e) => {
   } else if (kind === 'task') {
     const data = readTaskForm(form);
     const old = form.dataset.id ? get('tasks', form.dataset.id) : {};
-    upsert('tasks', { ...old, ...data });
+    upsert('tasks', { ...old, ...data, ...(old.id ? {} : { subtasks: draftSubs }) });
     closeSheet();
     toast('Kaydedildi');
   } else if (kind === 'visit') {
     const f = new FormData(form);
     const data = Object.fromEntries(['customer', 'status', 'date', 'time', 'region', 'city', 'address', 'contact', 'purpose', 'partnerId', 'remind', 'notes', 'outcome', 'opportunity'].map((n) => [n, (f.get(n) || '').trim()]));
     const old = form.dataset.id ? get('visits', form.dataset.id) : {};
-    const v = upsert('visits', { ...old, ...data });
+    const v = upsert('visits', { ...old, ...data, ...(old.id ? {} : { subtasks: draftSubs }) });
     // Tamamlanan ziyaret partnerin son temas tarihini günceller
     if (v.partnerId && v.status === 'done') {
       const p = get('partners', v.partnerId);

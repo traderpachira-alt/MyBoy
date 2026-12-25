@@ -138,7 +138,8 @@ export function buildIcs(data) {
     for (const t of data.tasks) {
       if (t.deleted || !t.due) continue;
       const cat = CATS[t.category]?.label;
-      const desc = [cat && `Kategori: ${cat}`, t.notes].filter(Boolean).join('\n');
+      const subs = (t.subtasks || []).map((x) => `☐ ${x.title}`).join('\n');
+      const desc = [cat && `Kategori: ${cat}`, subs, t.notes].filter(Boolean).join('\n');
       if (isRecurring(t)) {
         const start = firstOccurrence(t, occursOn);
         const ex = Object.keys(t.doneDates || {}).filter((k) => k >= start);
@@ -151,7 +152,7 @@ export function buildIcs(data) {
     for (const v of data.visits) {
       if (v.deleted || !v.date || v.status === 'cancelled' || v.date < minDate) continue;
       const title = `📍 ${v.customer || 'Ziyaret'}${v.status === 'done' ? ' ✓' : ''}`;
-      const desc = [v.purpose && `Amaç: ${v.purpose}`, v.contact && `Görüşülecek: ${v.contact}`, v.notes].filter(Boolean).join('\n');
+      const desc = [v.purpose && `Amaç: ${v.purpose}`, v.contact && `Görüşülecek: ${v.contact}`, ...(v.subtasks || []).map((x) => `☐ ${x.title}`), v.notes].filter(Boolean).join('\n');
       const location = [v.address, v.city, v.region].filter(Boolean).join(', ');
       pushEvent({
         uid: 'v-' + v.id, title, desc, date: v.date, time: v.time, minutes: 60,

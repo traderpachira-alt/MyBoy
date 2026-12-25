@@ -1,6 +1,6 @@
 // MyBoy service worker: uygulama dosyalarını önbelleğe alır (çevrimdışı çalışma),
 // GitHub API isteklerine dokunmaz. Güncellemeler için VERSION değerini artırın.
-const VERSION = 'myboy-v1.1.0';
+const VERSION = 'myboy-v1.2.0';
 const ASSETS = [
   './',
   './index.html',

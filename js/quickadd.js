@@ -132,6 +132,13 @@ function removePartner(text, partnerName) {
 
 export function parseCapture(input, partners = [], regionForCity = null) {
   const r = parseQuick(input);
+  // "Celal Bey ile toplantı: sunum hazırla, bütçeyi getir" → alt görevler
+  r.subtasks = [];
+  const ci = r.title.search(/:\s/);
+  if (ci > 0) {
+    r.subtasks = r.title.slice(ci + 1).split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+    r.title = r.title.slice(0, ci).trim();
+  }
   r.kind = VISIT_RE.test(' ' + r.title + ' ') ? 'visit' : 'task';
   r.city = '';
   r.region = '';

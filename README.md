@@ -12,8 +12,9 @@ GitHub Pages üzerinde çalışan, iPhone ana ekranına eklenebilen bir web uygu
    - **Kaydet** hemen ekler, **Detay ekle** dolu formu açar.
 2. **Günün akışı.** Üstte *Sıradaki* kartı; altında ziyaretler ve saatli görevler tek **Ajanda**'da, saatsiz işler **Yapılacaklar**'da.
 3. **Ziyaret → rapor.** Ziyaret saati geçince “Rapor gir” çıkar: sonuç (olumlu/nötr/olumsuz), notlar, fırsat, **sonraki adım** (otomatik görev) ve **sonraki ziyaret** (otomatik plan). Partnerin son temas tarihi güncellenir.
-4. **Görevleri yönet.** Gecikenleri “Bugüne al”, görev içinden *Yarın / 3 gün / Pazartesi / 1 hafta* ertele; akşam 17:00'den sonra kalan işleri tek dokunuşla yarına taşı.
-5. **Rutinler** (günlük/haftalık/aylık) kendiliğinden her gün listene düşer.
+4. **Alt görevler.** Görevin veya ziyaretin içine kontrol listesi ekle (ör. toplantı için *sunum hazırla, rakamları çıkar, gündemi gönder*). Listede ilerleme `☑ 1/3` olarak görünür, maddeler listeden tek dokunuşla işaretlenir. Hızlı girişte iki nokta ile yazabilirsin: `pazartesi 10:00 Celal Bey ile toplantı: sunum hazırla, gündemi gönder`. Tekrarlı görevlerde liste her tekrarda sıfırdan başlar.
+5. **Görevleri yönet.** Gecikenleri “Bugüne al”, görev içinden *Yarın / 3 gün / Pazartesi / 1 hafta* ertele; akşam 17:00'den sonra kalan işleri tek dokunuşla yarına taşı.
+6. **Rutinler** (günlük/haftalık/aylık) kendiliğinden her gün listene düşer.
 
 ## Özellikler
 
